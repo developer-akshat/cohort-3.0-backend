@@ -1,0 +1,224 @@
+---
+name: backend-boilerplate
+description: "Scaffold a production-grade Express.js authentication backend in TypeScript. Use when creating a Node.js, Express, MongoDB/Mongoose, JWT, cookie-based refresh-token, login, registration, logout, refresh, or protected-profile API with strict controller-to-DAO layering."
+argument-hint: "Optional app name or auth requirement"
+user-invocable: true
+---
+
+# Express Authentication Backend
+
+Create a complete production-oriented Express.js authentication backend in TypeScript. Generate all files with working implementations; never use TODOs, stub bodies, or a service layer for application business logic.
+
+## Clarify Only When Necessary
+
+Before scaffolding, use these defaults unless the user specifies an alternative:
+
+- Node.js 20+, Express, MongoDB via Mongoose, and TypeScript ESM.
+- JWT access tokens plus persisted, rotating refresh tokens in httpOnly cookies.
+- The frontend uses a Vite dev proxy, so do not install or configure CORS.
+- Place the generated backend in the user's requested directory. If no directory is specified, ask before creating project files.
+
+If the user requests a different database, token mechanism, API version prefix, framework, or frontend deployment arrangement, identify the resulting design conflict and obtain the changed requirements before scaffolding.
+
+## Required Structure
+
+Create this structure, preserving the casing and file-name convention:
+
+```text
+src/
+  app.ts
+  server.ts
+  config/
+    env.ts
+    db.ts
+  types/
+    user.ts
+    api.ts
+    express.d.ts
+  models/
+    user.model.ts
+  DAO/
+    user.dao.ts
+  controller/
+    auth.controller.ts
+  routes/
+    index.routes.ts
+    auth.routes.ts
+  validators/
+    auth.validator.ts
+  middleware/
+    auth.middleware.ts
+    validate.middleware.ts
+    error.middleware.ts
+    notFound.middleware.ts
+  services/
+    .gitkeep
+  utils/
+    AppError.ts
+    apiResponse.ts
+    asyncHandler.ts
+    jwt.ts
+.env.example
+tsconfig.json
+package.json
+README.md
+```
+
+Create files in this dependency-aware order:
+
+1. `package.json`
+2. `tsconfig.json`
+3. `.env.example`
+4. `src/config/`
+5. `src/types/`
+6. `src/models/`
+7. `src/DAO/`
+8. `src/utils/`
+9. `src/validators/`
+10. `src/middleware/`
+11. `src/controller/`
+12. `src/routes/`
+13. `src/app.ts`
+14. `src/server.ts`
+15. `README.md`
+
+## Runtime And Tooling
+
+Use Node.js 20+ in ESM mode. Configure `package.json` with `"type": "module"` and these scripts:
+
+```json
+{
+  "dev": "tsx watch src/server.ts",
+  "build": "tsc",
+  "start": "node dist/server.js",
+  "typecheck": "tsc --noEmit"
+}
+```
+
+Install these runtime dependencies: `express`, `express-validator`, `mongoose`, `bcryptjs`, `jsonwebtoken`, `cookie-parser`, `morgan`, and `dotenv`.
+
+Install these development dependencies: `typescript`, `tsx`, `@types/node`, `@types/express`, `@types/bcryptjs`, `@types/jsonwebtoken`, `@types/cookie-parser`, and `@types/morgan`.
+
+Do not use `ts-node`, `nodemon`, Babel, Zod, or CORS.
+
+Configure TypeScript with `module` and `moduleResolution` both set to `NodeNext`, `target` set to `ES2022`, `outDir` `./dist`, `rootDir` `./src`, `strict`, `esModuleInterop`, `skipLibCheck`, and `forceConsistentCasingInFileNames` all true. With `NodeNext`, every relative import in source must use a `.js` suffix.
+
+## Architecture Rules
+
+Maintain exactly this application path:
+
+```text
+routes -> controller -> DAO -> model
+```
+
+- Routes only declare paths, validators, middleware, and handlers.
+- Controllers own input handling, password comparisons, token issuance and rotation, persistence decisions, and success-response shaping.
+- The DAO is the only layer that imports `user.model.ts`; controllers must not use Mongoose queries or documents directly.
+- DAO exports only async functions: `createUser`, `findUserByEmail`, `findUserById`, `findUserByIdWithRefreshToken`, `updateRefreshToken`, and `clearRefreshToken`. Each returns a document or `null`, and never throws `AppError`.
+- `services/` is reserved only for third-party integrations such as email, S3, payment, SMS, or OAuth providers. This scaffold has none; keep only `.gitkeep` there.
+- Export all user domain types from `types/user.ts`; never duplicate user types elsewhere.
+
+## Data, Types, And Validation
+
+Create a Mongoose user schema containing `name`, `email`, `password`, `refreshToken`, and timestamps. Email must be unique, lowercase, and indexed. Both `password` and `refreshToken` use `select: false`. Hash passwords in a `pre("save")` hook using `bcryptjs` with 10 rounds and expose an instance `comparePassword` method.
+
+In `types/user.ts`, base the domain type on the schema:
+
+```ts
+export type User = InferSchemaType<typeof userSchema> & { _id: Types.ObjectId };
+```
+
+Also export `RegisterInput`, `LoginInput`, `PublicUser`, and `TokenPair`. Provide a controller-local or utility `toPublicUser` mapper and never return passwords or refresh tokens.
+
+Use named `express-validator` arrays in `validators/auth.validator.ts`:
+
+- `registerValidator`: name is trimmed, required, and 2-50 characters; email is required, a valid email, and normalized; password is required, 8+ characters, and contains both a letter and a number.
+- `loginValidator`: email is valid and password is nonempty. Do not disclose which login field was invalid.
+
+Implement a reusable `validate` middleware. It must map `validationResult(req).array()` errors into `{ field, message }`, using `err.path` for the field, then throw `new AppError(422, "Validation failed", fieldErrors)`.
+
+## Response And Error Contract
+
+Define `ApiSuccess`, `ApiError`, and `ApiFieldError` in `types/api.ts`. Type both `apiResponse.ts` and `error.middleware.ts` against these shared types.
+
+Every response has exactly one of these envelopes:
+
+```json
+{
+  "success": true,
+  "message": "Login successful",
+  "data": {}
+}
+```
+
+```json
+{
+  "success": false,
+  "message": "Validation failed",
+  "errors": [{ "field": "email", "message": "Enter a valid email address" }]
+}
+```
+
+- Success responses always include `data`, using `{}` or `null` when appropriate.
+- Failure responses always include `errors`, using `[]` when not field-specific.
+- Include `stack` in failure responses only outside production.
+- Controllers use only `sendSuccess(res, statusCode, message, data)` for success output and never hand-build response objects.
+- `AppError` extends `Error` with `statusCode`, `errors` defaulting to `[]`, and `isOperational`.
+- `asyncHandler` must preserve Express `RequestHandler` inference and forward rejections to the error middleware.
+
+The centralized error middleware is the only code that writes failure responses. It must handle `AppError`, duplicate MongoDB keys (`11000`, return `409` with a field error), Mongoose `CastError` (`400` with a field error), `JsonWebTokenError` and `TokenExpiredError` (`401`), and unknown errors (`500`, `"Internal server error"`, `errors: []`). Log unknown failures server-side without exposing details. The not-found middleware throws `new AppError(404, "Route not found")`.
+
+## Authentication Behavior
+
+Read and validate all required environment variables in `config/env.ts`, then export a typed frozen configuration object. Include MongoDB URI, port, `NODE_ENV`, `ACCESS_TOKEN_SECRET`, and `REFRESH_TOKEN_SECRET` in `.env.example`.
+
+Implement JWT utilities for:
+
+- Access token: `{ id, email }` payload, `ACCESS_TOKEN_SECRET`, 15-minute expiry.
+- Refresh token: `{ id, email }` payload, separate `REFRESH_TOKEN_SECRET`, 7-day expiry.
+
+Expose these endpoints beneath `/api/v1/auth`:
+
+| Method | Path | Behavior |
+| --- | --- | --- |
+| `POST` | `/register` | Validate, create user, issue access and refresh tokens. |
+| `POST` | `/login` | Validate credentials, issue access and refresh tokens. |
+| `POST` | `/refresh` | Verify cookie and stored token, rotate both tokens, reset cookie. |
+| `POST` | `/logout` | Clear stored refresh token and cookie. |
+| `GET` | `/me` | Require bearer access token and return the public user. |
+
+Send the access token inside `data`. Set the refresh token as an httpOnly cookie with `httpOnly: true`, `secure: NODE_ENV === "production"`, `sameSite: "strict"`, a seven-day `maxAge`, and `path: "/api/v1/auth"`. Persist the current refresh token on the user. On refresh, confirm the cookie exactly matches the persisted token before issuing and persisting a new pair. On logout, invalidate the stored token and clear the same cookie path.
+
+The auth middleware verifies `Authorization: Bearer <token>`, finds the user through the DAO, and assigns the authenticated user to the `Express.Request` augmentation defined in `types/express.d.ts`.
+
+Return the exact same `401` message, `"Invalid credentials"`, with `errors: []` for a nonexistent user and an incorrect password.
+
+## Application Wiring
+
+In `app.ts`, configure middleware in this exact order:
+
+1. `express.json()`
+2. `express.urlencoded({ extended: true })`
+3. `cookieParser()`
+4. `morgan("dev")` in development and `morgan("combined")` in production
+5. Routes mounted at `/api/v1`
+6. Not-found middleware
+7. Error middleware last
+
+Keep `app.ts` to middleware wiring and route mounting only. In `server.ts`, connect to MongoDB first, then call `app.listen`.
+
+## Documentation And Validation
+
+Add accurate JSDoc to every exported function, controller, route handler, DAO method, validator chain, and middleware. Include `@param`, `@returns`, and `@throws` where relevant.
+
+After implementation:
+
+1. Confirm the folder and file names match the required structure exactly.
+2. Search all relative imports and confirm each ends in `.js`.
+3. Run `npm run typecheck`; resolve all errors.
+4. Run `npm run build`; resolve all errors.
+5. Inspect that no `cors`, Zod, `ts-node`, `nodemon`, Babel, TODO markers, placeholder bodies, or controller-level Mongoose imports were introduced.
+6. Verify success and failure paths use the shared response envelope, including `data` and `errors` presence rules.
+7. Add a concise `README.md` section with install/run commands, a Vite dev-proxy configuration, and all five endpoints with standard-envelope request and response examples.
+
+Report generated files, verification command results, and any runtime prerequisite that could not be tested, such as an unavailable MongoDB instance.
